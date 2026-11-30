@@ -1,0 +1,29 @@
+# Módulos OCA que lleva la imagen: <repo OCA> <módulo>.
+# Es el cierre de dependencias de lo que se pide (ver README.md, «Módulos»). El commit de cada
+# repo está fijado en el Dockerfile. Que un módulo esté aquí solo lo hace disponible: se instala
+# desde el panel de Odoo, o la primera vez con ODOO_MODULOS_INICIALES.
+
+# Proyectos: vista de cronograma (el Gantt nativo es de Enterprise)
+project project_timeline
+web web_timeline
+
+# Socios y cuotas (Odoo lo sacó del núcleo en 19.0)
+vertical-association membership
+
+# Contabilidad (D25): disponible, sin instalar hasta que haya cuenta bancaria
+l10n-spain l10n_es_aeat
+l10n-spain l10n_es_aeat_mod303
+l10n-spain l10n_es_aeat_mod347
+l10n-spain l10n_es_account_statement_import_n43
+l10n-spain l10n_es_mis_report
+account-reconcile account_reconcile_oca
+account-reconcile account_statement_base
+bank-statement-import account_statement_import_base
+bank-statement-import account_statement_import_file
+bank-statement-import account_statement_import_camt
+account-financial-reporting account_financial_report
+account-financial-reporting account_tax_balance
+account-financial-tools account_fiscal_year
+mis-builder mis_builder
+reporting-engine report_xlsx
+server-ux date_range

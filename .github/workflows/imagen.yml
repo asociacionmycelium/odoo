@@ -1,0 +1,94 @@
+# Construye y prueba la imagen en amd64 y arm64, cada una en un runner nativo, y en main la
+# publica en GHCR como sha-<7> (un índice con las dos arquitecturas). No despliega nada.
+#
+# Runners nativos y no QEMU: la imagen final tiene RUN (apt) y la prueba arranca Odoo de verdad.
+# Sin acciones de terceros: la organización solo admite las de GitHub (D23). docker y buildx ya
+# vienen en el runner.
+name: imagen
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: imagen-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGEN: ghcr.io/asociacionmycelium/odoo
+
+jobs:
+  arquitectura:
+    name: construye y prueba (${{ matrix.arq }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arq: amd64
+            runner: ubuntu-24.04
+          - arq: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Etiquetas
+        run: |
+          echo "ETIQUETA=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      # Sin atestaciones: la procedencia de buildx copia el evento de GitHub entero (mensajes de
+      # commit, autores, quién hizo el push) dentro de la imagen.
+      - name: Construye
+        run: |
+          docker buildx build --load --provenance=false --sbom=false \
+            --build-arg "REVISION=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-or-later" \
+            -t "$IMAGEN:$ETIQUETA-${{ matrix.arq }}" .
+      - name: Prueba (PostgreSQL 16, instalación, arranque repetido y servidor)
+        run: scripts/prueba.sh "$IMAGEN:$ETIQUETA-${{ matrix.arq }}"
+      - name: Publica la arquitectura
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGEN:$ETIQUETA-${{ matrix.arq }}"
+          docker logout ghcr.io
+
+  publica:
+    name: publica el índice (amd64 + arm64)
+    needs: arquitectura
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Une las dos arquitecturas en sha-<7>
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ETIQUETA="sha-${GITHUB_SHA::7}"
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGEN:$ETIQUETA" \
+            "$IMAGEN:$ETIQUETA-amd64" "$IMAGEN:$ETIQUETA-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --format '{{json .Manifest}}' | jq -r .digest)
+          arqs=$(docker buildx imagetools inspect "$IMAGEN:$ETIQUETA" --raw \
+            | jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | unique | join(",")')
+          [ "$arqs" = "amd64,arm64" ] || { echo "::error::el índice trae $arqs"; exit 1; }
+          {
+            echo "| imagen | etiqueta | digest | arquitecturas |"
+            echo "|---|---|---|---|"
+            echo "| \`$IMAGEN\` | \`$ETIQUETA\` | \`$digest\` | $arqs |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          docker logout ghcr.io

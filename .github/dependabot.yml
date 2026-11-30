@@ -1,0 +1,21 @@
+# Mantiene al día las acciones fijadas por SHA (la organización exige SHA completo) y la imagen
+# base de Odoo, fijada por digest (Odoo publica una nightly de 19.0 cada pocos días).
+# Los commits de OCA del Dockerfile no los ve Dependabot: se suben a mano (README, «Subir OCA»).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    # Solo la serie 19.0: el salto a otra versión mayor es una migración (OpenUpgrade).
+    ignore:
+      - dependency-name: odoo
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: "ci"
