@@ -36,7 +36,10 @@ está en el árbol de la rama 19.0 del repositorio.
 
 Se ejecuta antes del servidor y termina (en Kubernetes, como `initContainer`):
 
-- **Base vacía:** instala `ODOO_MODULOS_INICIALES` y carga el español.
+- **Base vacía:** instala `ODOO_MODULOS_INICIALES`, carga el español y pone la contraseña del
+  administrador. Odoo crea el usuario `admin` con la contraseña `admin`; sin
+  `ODOO_ADMIN_PASSWORD` (16 caracteres como mínimo), el arranque **no instala nada**. Después se
+  cambia desde el panel, junto con la verificación en dos pasos.
 - **Base instalada e imagen nueva:** actualiza todos los módulos (`odoo -u all`).
 - **Si está la contabilidad** (`membership` la trae): deja la empresa en España, en EUR y con el
   plan `ODOO_PLAN_CONTABLE` (por defecto `es_assec`). Odoo la crea en EE. UU. con un plan
@@ -54,6 +57,7 @@ adjuntos), y solo cuando todo ha ido bien: si algo falla, el siguiente arranque 
 | `PGDATABASE` | La base de Odoo |
 | `ODOO_MODULOS_INICIALES` | Módulos a instalar en una base vacía, separados por comas |
 | `ODOO_PLAN_CONTABLE` | Plantilla del plan contable (por defecto `es_assec`) |
+| `ODOO_ADMIN_PASSWORD` | Contraseña inicial del administrador; solo se usa al crear la base |
 | `ODOO_RC` | Fichero de configuración de Odoo (la imagen oficial trae `/etc/odoo/odoo.conf`) |
 
 En la configuración de producción, `list_db = False` (sin gestor de bases) y una `admin_passwd`
@@ -67,11 +71,12 @@ scripts/prueba.sh mycelium-odoo:prueba
 ```
 
 `prueba.sh` usa un PostgreSQL 16 efímero y lo borra todo al terminar. Comprueba:
-1. que una base vacía queda con las apps de entrada, en España y con `es_assec`;
-2. que todos los módulos de `modulos.txt` se instalan;
-3. que un segundo arranque no hace nada;
-4. que el servidor responde, y que el gestor de bases niega la lista y la copia aunque se le dé la
-   contraseña maestra correcta.
+1. que sin `ODOO_ADMIN_PASSWORD` no se instala nada;
+2. que una base vacía queda con las apps de entrada, en España y con `es_assec`;
+3. que todos los módulos de `modulos.txt` se instalan;
+4. que un segundo arranque no hace nada;
+5. que el servidor responde, que `admin` entra con su contraseña y no con `admin`, y que el
+   gestor de bases niega la lista y la copia aunque se le dé la contraseña maestra correcta.
 
 El CI corre esa misma prueba en amd64 y en arm64, cada una en un runner nativo.
 

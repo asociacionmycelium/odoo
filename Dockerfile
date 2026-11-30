@@ -38,7 +38,7 @@ RUN apt-get update \
 COPY --from=oca /addons /mnt/extra-addons
 COPY --chmod=0755 scripts/arranque.sh /usr/local/bin/mycelium-arranque
 # 0755 y no 0644: --chmod se aplica también al directorio que crea, y sin x no se atraviesa.
-COPY --chmod=0755 scripts/empresa.py /usr/local/lib/mycelium/empresa.py
+COPY --chmod=0755 scripts/empresa.py scripts/admin.py /usr/local/lib/mycelium/
 # La revisión de esta imagen: mycelium-arranque actualiza los módulos cuando cambia.
 ARG REVISION=local
 RUN echo "$REVISION" > /etc/odoo/mycelium-revision

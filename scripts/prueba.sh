@@ -1,12 +1,14 @@
 #!/bin/bash
 # prueba.sh <imagen>: prueba la imagen contra un PostgreSQL 16 efímero, como se usa en el clúster.
 #
+#  0. Sin ODOO_ADMIN_PASSWORD, mycelium-arranque no instala nada (Odoo dejaría admin/admin).
 #  1. mycelium-arranque en una base vacía instala las apps de entrada y deja la empresa en
 #     España, en EUR y con el plan contable es_assec (entidades sin fines lucrativos).
 #  2. Se instalan los módulos de contabilidad de modulos.txt: el cierre de dependencias está
 #     completo y sus dependencias Python están en la imagen.
 #  3. mycelium-arranque otra vez no hace nada (misma revisión).
-#  4. El servidor arranca: /web/login responde 200 y el gestor de bases no.
+#  4. El servidor arranca: /web/login responde 200, admin entra con su contraseña y no con
+#     «admin», y el gestor de bases niega la lista y la copia.
 #
 # Lo usan el CI y quien quiera probar en local. Lo borra todo al salir.
 set -euo pipefail
@@ -45,12 +47,21 @@ chmod 644 "$conf"
 odoo_run() {
   docker run --rm "$@"
 }
-opciones=(--network "$red" -v "$conf:/etc/odoo/odoo.conf:ro" -v "$red-datos:/var/lib/odoo"
+CLAVE=prueba-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+sin_clave=(--network "$red" -v "$conf:/etc/odoo/odoo.conf:ro" -v "$red-datos:/var/lib/odoo"
   -e PGHOST="$red-db" -e PGUSER=odoo -e PGPASSWORD=prueba -e PGDATABASE=mycelium_odoo
   -e ODOO_MODULOS_INICIALES="$APPS" --entrypoint "")
+opciones=("${sin_clave[@]}" -e ODOO_ADMIN_PASSWORD="$CLAVE")
 psql_db() { docker exec "$red-db" psql -U odoo -d mycelium_odoo -tAX -c "$1"; }
 
 for _ in $(seq 30); do docker exec "$red-db" pg_isready -q -U odoo && break; sleep 1; done
+
+echo "== 0. base vacía sin ODOO_ADMIN_PASSWORD: no instala"
+if odoo_run "${sin_clave[@]}" "$IMAGEN" mycelium-arranque; then
+  echo "::error::instaló sin contraseña de administrador"; exit 1
+fi
+[ -z "$(psql_db "select 1 from information_schema.tables where table_name = 'ir_module_module'")" ] \
+  || { echo "::error::la base quedó a medias"; exit 1; }
 
 echo "== 1. base vacía"
 odoo_run "${opciones[@]}" "$IMAGEN" mycelium-arranque
@@ -81,6 +92,14 @@ for _ in $(seq 60); do
 done
 [ "$codigo" = 200 ] || { docker logs "$red-web" | tail -40; echo "::error::/web/login da $codigo"; exit 1; }
 echo "/web/login 200"
+entra() {
+  curl -s -X POST -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"method\":\"call\",\"params\":{\"db\":\"mycelium_odoo\",\"login\":\"admin\",\"password\":\"$1\"}}" \
+    "http://127.0.0.1:$PUERTO/web/session/authenticate"
+}
+grep -q '"uid": *2' <<< "$(entra "$CLAVE")" || { echo "::error::admin no entra con su contraseña"; exit 1; }
+if grep -q '"uid": *2' <<< "$(entra admin)"; then echo "::error::admin entra con «admin»"; exit 1; fi
+echo "admin: entra con su contraseña, no con «admin»"
 # list_db = False: la página del gestor se pinta igual, pero sus operaciones se niegan. La copia
 # se pide con la contraseña maestra correcta, así que lo que la para es list_db y no la clave.
 lista=$(curl -s -X POST -H 'Content-Type: application/json' \
