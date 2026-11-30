@@ -37,6 +37,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=oca /addons /mnt/extra-addons
 COPY --chmod=0755 scripts/arranque.sh /usr/local/bin/mycelium-arranque
+COPY --chmod=0755 scripts/copia.sh /usr/local/bin/mycelium-copia
+COPY --chmod=0755 scripts/restaura.sh /usr/local/bin/mycelium-restaura
 # 0755 y no 0644: --chmod se aplica también al directorio que crea, y sin x no se atraviesa.
 COPY --chmod=0755 scripts/empresa.py scripts/admin.py /usr/local/lib/mycelium/
 # La revisión de esta imagen: mycelium-arranque actualiza los módulos cuando cambia.

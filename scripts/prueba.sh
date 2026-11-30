@@ -9,6 +9,9 @@
 #  3. mycelium-arranque otra vez no hace nada (misma revisión).
 #  4. El servidor arranca: /web/login responde 200, admin entra con su contraseña y no con
 #     «admin», y el gestor de bases niega la lista y la copia.
+#  5. mycelium-copia cifra y poda (3 pasadas, guarda 2); otra clave de age no descifra; la copia
+#     se restaura en una base nueva con los mismos contactos y adjuntos; no se restaura encima de
+#     una base con Odoo; y mycelium-arranque deja lista la restaurada.
 #
 # Lo usan el CI y quien quiera probar en local. Lo borra todo al salir.
 set -euo pipefail
@@ -24,7 +27,7 @@ conf=$(mktemp)
 limpia() {
   docker rm -f "$red-db" "$red-web" >/dev/null 2>&1 || true
   docker network rm "$red" >/dev/null 2>&1 || true
-  docker volume rm "$red-datos" >/dev/null 2>&1 || true
+  docker volume rm "$red-datos" "$red-datos2" "$red-copias" "$red-claves" >/dev/null 2>&1 || true
   rm -f "$conf"
 }
 trap limpia EXIT
@@ -111,4 +114,47 @@ case "$tipo" in
   text/html*) echo "gestor de bases: lista y copia negadas" ;;
   *) echo "::error::/web/database/backup devuelve $tipo"; exit 1 ;;
 esac
+docker rm -f "$red-web" >/dev/null
+
+echo "== 5. copia cifrada, poda y restauración"
+docker volume create "$red-copias" >/dev/null
+docker volume create "$red-datos2" >/dev/null
+docker volume create "$red-claves" >/dev/null
+claves=(-v "$red-claves:/claves")
+# Los volúmenes nuevos nacen de root: se preparan como root y se dejan al usuario odoo (100:101).
+odoo_run --network none --user 0 "${claves[@]}" -v "$red-copias:/copias" --entrypoint "" "$IMAGEN" sh -c \
+  'age-keygen -o /claves/buena 2>/dev/null && age-keygen -o /claves/otra 2>/dev/null &&
+   chown -R 100:101 /claves /copias && chmod 600 /claves/*'
+publica=$(odoo_run "${claves[@]}" --entrypoint "" "$IMAGEN" age-keygen -y /claves/buena)
+copia=("${opciones[@]}" -v "$red-copias:/copias" -e COPIA_RECIPIENT="$publica" -e COPIA_DESTINO=/copias -e COPIA_GUARDA=2)
+for _ in 1 2 3; do odoo_run "${copia[@]}" "$IMAGEN" mycelium-copia; sleep 1; done
+mapfile -t copias < <(odoo_run -v "$red-copias:/copias" --entrypoint "" "$IMAGEN" ls /copias)
+echo "copias: ${copias[*]}"
+[ "${#copias[@]}" -eq 2 ] || { echo "::error::la poda dejó ${#copias[@]} copias, no 2"; exit 1; }
+ultima=${copias[-1]}
+case "$ultima" in mycelium_odoo-*Z.tar.age) ;; *) echo "::error::nombre inesperado: $ultima"; exit 1 ;; esac
+
+restaura=(--network "$red" -v "$conf:/etc/odoo/odoo.conf:ro" -v "$red-datos2:/var/lib/odoo"
+  -v "$red-copias:/copias:ro" "${claves[@]}" -e PGHOST="$red-db" -e PGUSER=odoo -e PGPASSWORD=prueba
+  -e PGDATABASE=restaurada -e ODOO_MODULOS_INICIALES="$APPS" --entrypoint "")
+docker exec "$red-db" createdb -U odoo restaurada
+# Tiene que fallar por la clave, no por otra cosa: se exige el error de age.
+if salida=$(odoo_run "${restaura[@]}" "$IMAGEN" mycelium-restaura "/copias/$ultima" /claves/otra 2>&1); then
+  echo "::error::otra clave descifró la copia"; exit 1
+fi
+grep -q 'no identity matched' <<< "$salida" || { echo "::error::falló por otro motivo: $salida"; exit 1; }
+echo "otra clave: no descifra (no identity matched)"
+odoo_run "${restaura[@]}" "$IMAGEN" mycelium-restaura "/copias/$ultima" /claves/buena
+contar() { docker exec "$red-db" psql -U odoo -d "$1" -tAX -c "select count(*) from res_partner"; }
+[ "$(contar mycelium_odoo)" = "$(contar restaurada)" ] || { echo "::error::contactos distintos tras restaurar"; exit 1; }
+ficheros() { odoo_run -v "$1:/d" --entrypoint "" "$IMAGEN" sh -c "find /d/filestore/$2 -type f | wc -l"; }
+[ "$(ficheros "$red-datos" mycelium_odoo)" = "$(ficheros "$red-datos2" restaurada)" ] \
+  || { echo "::error::adjuntos distintos tras restaurar"; exit 1; }
+if odoo_run "${restaura[@]}" "$IMAGEN" mycelium-restaura "/copias/$ultima" /claves/buena 2>/dev/null; then
+  echo "::error::restauró encima de una base con Odoo"; exit 1
+fi
+echo "restaurar encima: se niega"
+odoo_run "${restaura[@]}" "$IMAGEN" mycelium-arranque | grep -q 'listo' \
+  || { echo "::error::el arranque tras restaurar no terminó"; exit 1; }
+echo "arranque tras restaurar: módulos actualizados"
 echo "== prueba superada"

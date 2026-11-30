@@ -8,7 +8,8 @@ Es la imagen oficial `odoo:19.0`, sin cambios en Odoo, más:
 - los módulos OCA de [`modulos.txt`](modulos.txt), cada repositorio fijado por commit en el
   [`Dockerfile`](Dockerfile);
 - `mycelium-arranque`, que prepara la base antes de arrancar el servidor;
-- `age` y `rclone`, para la copia cifrada de la base y de los adjuntos.
+- `mycelium-copia` y `mycelium-restaura` (con `age` y `rclone`), para la copia cifrada de la base
+  y de los adjuntos.
 
 Se usa hoy para gestión de proyectos, calendario, conversaciones, contactos, socios, encuestas y
 eventos. La contabilidad está en la imagen, pero **no se instala hasta que la asociación tenga
@@ -63,6 +64,31 @@ adjuntos), y solo cuando todo ha ido bien: si algo falla, el siguiente arranque 
 En la configuración de producción, `list_db = False` (sin gestor de bases) y una `admin_passwd`
 propia.
 
+## Copias
+
+`mycelium-copia` hace una copia **cifrada y portable**: un único fichero
+`<base>-<AAAAMMDDTHHMMSSZ>.tar.age` con el volcado de la base (`pg_dump`, formato custom, sin
+dueños ni permisos), los adjuntos y un `manifiesto.txt` (fecha, revisión de la imagen, versión de
+Odoo y de PostgreSQL).
+
+- Se cifra con la clave **pública** de age (`COPIA_RECIPIENT`): quien hace la copia no puede
+  leerla.
+- Se sube con rclone a `COPIA_DESTINO`, primero como `.parcial` y después con su nombre: una copia
+  a medias nunca parece buena. Antes de dar la pasada por buena, comprueba que el fichero subido
+  empieza por la cabecera de age.
+- Borra las que pasen de `COPIA_GUARDA` (14 por defecto), solo entre las de esa base.
+- Necesita el directorio de datos montado (los adjuntos) y las variables `PG*`.
+
+`mycelium-restaura <copia> <identidad>` la descifra con la clave **privada** y la restaura en una
+base **vacía**. Se niega si la base ya tiene Odoo o si el directorio de adjuntos no está vacío. La
+base de origen puede llamarse distinto. El siguiente `mycelium-arranque` actualiza los módulos.
+
+| Variable | Para qué |
+|---|---|
+| `COPIA_RECIPIENT` | Clave pública de age |
+| `COPIA_DESTINO` | Destino de rclone: un remoto definido por `RCLONE_CONFIG_<REMOTO>_*` o una ruta local |
+| `COPIA_GUARDA` | Cuántas copias se guardan (por defecto 14) |
+
 ## Probar en local
 
 ```bash
@@ -76,7 +102,10 @@ scripts/prueba.sh mycelium-odoo:prueba
 3. que todos los módulos de `modulos.txt` se instalan;
 4. que un segundo arranque no hace nada;
 5. que el servidor responde, que `admin` entra con su contraseña y no con `admin`, y que el
-   gestor de bases niega la lista y la copia aunque se le dé la contraseña maestra correcta.
+   gestor de bases niega la lista y la copia aunque se le dé la contraseña maestra correcta;
+6. la ida y vuelta de la copia: tres pasadas con guarda 2 dejan dos, otra clave de age no
+   descifra, la copia se restaura en una base nueva con los mismos contactos y adjuntos, no se
+   restaura encima de una base con Odoo, y el arranque posterior termina.
 
 El CI corre esa misma prueba en amd64 y en arm64, cada una en un runner nativo.
 
