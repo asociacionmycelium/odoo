@@ -6,7 +6,7 @@
 # --- Módulos OCA ---------------------------------------------------------------------------
 # ADD de git fija el contenido por commit (integridad de git), sin descargar tarballs.
 # La misma imagen en los dos FROM: Dependabot solo la sube si está escrita en el FROM.
-FROM odoo:19.0@sha256:c30b26d599d06c2fe9ce5c215725f034ad7636326b4f9ce2469eabb5e59ea1a3 AS oca
+FROM odoo:19.0@sha256:bbd1adfd309c51fe0f37bb5393cd7af7daf4b0618abffefea7809659a33d73a0 AS oca
 USER root
 ADD --keep-git-dir=false https://github.com/OCA/project.git#d54696c3d6179efcce4a9c8394be2314c0dde312 /oca/project
 ADD --keep-git-dir=false https://github.com/OCA/web.git#1992ed8833d18cbccfdcd8ad8eb6f18d1e9ed0f7 /oca/web
@@ -28,7 +28,7 @@ RUN set -eu; mkdir /addons; \
     done
 
 # --- Imagen final --------------------------------------------------------------------------
-FROM odoo:19.0@sha256:c30b26d599d06c2fe9ce5c215725f034ad7636326b4f9ce2469eabb5e59ea1a3
+FROM odoo:19.0@sha256:bbd1adfd309c51fe0f37bb5393cd7af7daf4b0618abffefea7809659a33d73a0
 USER root
 # chardet y unidecode: dependencias Python de los módulos OCA (external_dependencies).
 # age y rclone: la copia cifrada de la base y de los adjuntos.
